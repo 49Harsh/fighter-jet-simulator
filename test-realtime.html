@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-time Player List Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 40px;
+            background: linear-gradient(45deg, #001122, #003366);
+            color: white;
+        }
+        
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        
+        h1 {
+            color: #00ffff;
+            text-align: center;
+        }
+        
+        .section {
+            background: rgba(0,0,50,0.8);
+            border-radius: 10px;
+            padding: 20px;
+            margin: 20px 0;
+            border: 2px solid #0088cc;
+        }
+        
+        .player-list {
+            min-height: 100px;
+            background: rgba(0,0,0,0.3);
+            border-radius: 5px;
+            padding: 15px;
+        }
+        
+        .player-item {
+            background: rgba(0,100,200,0.3);
+            margin: 10px 0;
+            padding: 10px;
+            border-radius: 5px;
+        }
+        
+        button {
+            background: linear-gradient(45deg, #0088cc, #00aaff);
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            margin: 10px 10px 10px 0;
+        }
+        
+        button:hover {
+            transform: scale(1.05);
+        }
+        
+        input {
+            padding: 10px;
+            border: 1px solid #0088cc;
+            border-radius: 5px;
+            background: rgba(0,0,0,0.3);
+            color: white;
+            margin: 5px;
+        }
+        
+        .status {
+            padding: 10px;
+            background: rgba(0,200,100,0.3);
+            border-radius: 5px;
+            margin: 10px 0;
+        }
+        
+        .log {
+            background: rgba(0,0,0,0.5);
+            padding: 15px;
+            border-radius: 5px;
+            font-family: monospace;
+            font-size: 12px;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 Real-time Player List Test</h1>
+        
+        <div class="section">
+            <h3>Connection Status</h3>
+            <div id="connectionStatus" class="status">Disconnected</div>
+            <input type="text" id="playerName" placeholder="Enter your name" value="TestUser">
+            <input type="email" id="playerEmail" placeholder="Enter your email" value="test@example.com">
+            <button onclick="connectToServer()">Connect as Guest</button>
+            <button onclick="disconnectFromServer()">Disconnect</button>
+        </div>
+        
+        <div class="section">
+            <h3>Online Players (<span id="playerCount">0</span> total, <span id="availableCount">0</span> available)</h3>
+            <div id="playersList" class="player-list">
+                No players online
+            </div>
+            <button onclick="refreshPlayers()">Refresh Players</button>
+            <button onclick="testAPI()">Test API Endpoint</button>
+        </div>
+        
+        <div class="section">
+            <h3>Real-time Events Log</h3>
+            <div id="eventLog" class="log">
+                Waiting for events...
+            </div>
+            <button onclick="clearLog()">Clear Log</button>
+        </div>
+    </div>
+
+    <!-- Socket.io CDN -->
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    
+    <script>
+        let socket = null;
+        let currentUser = null;
+        
+        function log(message) {
+            const timestamp = new Date().toLocaleTimeString();
+            const logDiv = document.getElementById('eventLog');
+            logDiv.innerHTML += `<div>${timestamp}: ${message}</div>`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+        
+        function clearLog() {
+            document.getElementById('eventLog').innerHTML = '';
+        }
+        
+        function updateConnectionStatus(status, color = '#88ff88') {
+            const statusDiv = document.getElementById('connectionStatus');
+            statusDiv.textContent = status;
+            statusDiv.style.background = `rgba(${color === '#88ff88' ? '0,200,100' : '200,100,0'},0.3)`;
+        }
+        
+        function connectToServer() {
+            const name = document.getElementById('playerName').value.trim();
+            const email = document.getElementById('playerEmail').value.trim();
+            
+            if (!name || !email) {
+                alert('Please enter both name and email');
+                return;
+            }
+            
+            socket = io('http://localhost:3000');
+            setupSocketListeners();
+            
+            log('Connecting to server...');
+            updateConnectionStatus('Connecting...', '#ffaa00');
+            
+            socket.emit('guest-login', { name, email });
+        }
+        
+        function disconnectFromServer() {
+            if (socket) {
+                socket.disconnect();
+                socket = null;
+                updateConnectionStatus('Disconnected', '#aa2222');
+                log('Disconnected from server');
+                document.getElementById('playersList').innerHTML = 'No players online';
+                updatePlayerCounts(0, 0);
+            }
+        }
+        
+        function setupSocketListeners() {
+            socket.on('connect', () => {
+                log('Connected to server successfully');
+            });
+            
+            socket.on('login-success', (userData) => {
+                currentUser = userData;
+                updateConnectionStatus(`Connected as ${userData.name}`);
+                log(`Login successful: ${userData.name} (ID: ${userData.userId})`);
+                refreshPlayers();
+            });
+            
+            socket.on('online-friends', (friends) => {
+                log(`Received ${friends.length} online players`);
+                updatePlayersList(friends);
+            });
+            
+            socket.on('online-users-updated', (users) => {
+                log(`Online users updated: ${users.length} players`);
+                updatePlayersList(users);
+            });
+            
+            // Real-time events
+            socket.on('player-joined', (playerData) => {
+                log(`🟢 Player joined: ${playerData.playerName}`);
+                refreshPlayers();
+            });
+            
+            socket.on('player-left', (playerData) => {
+                log(`🔴 Player left: ${playerData.playerName}`);
+                refreshPlayers();
+            });
+            
+            socket.on('player-status-changed', (playerData) => {
+                log(`🔄 Player status changed: ${playerData.playerName} is now ${playerData.status}`);
+                refreshPlayers();
+            });
+            
+            socket.on('online-users-updated-realtime', (data) => {
+                log(`📊 Real-time update: ${data.totalOnline} total, ${data.availableForGame} available`);
+                updatePlayersList(data.players);
+                updatePlayerCounts(data.totalOnline, data.availableForGame);
+            });
+            
+            socket.on('disconnect', () => {
+                log('🔌 Disconnected from server');
+                updateConnectionStatus('Disconnected', '#aa2222');
+            });
+            
+            socket.on('connect_error', (error) => {
+                log(`❌ Connection error: ${error.message}`);
+                updateConnectionStatus('Connection Error', '#aa2222');
+            });
+        }
+        
+        function updatePlayersList(players) {
+            const playersList = document.getElementById('playersList');
+            
+            if (players.length === 0) {
+                playersList.innerHTML = 'No other players online';
+                return;
+            }
+            
+            playersList.innerHTML = players.map(player => `
+                <div class="player-item">
+                    <strong>${player.name}</strong> (${player.email})<br>
+                    <small>ID: ${player.id}</small><br>
+                    <small>Wins: ${player.wins} | Losses: ${player.losses}</small>
+                </div>
+            `).join('');
+            
+            updatePlayerCounts(players.length + 1, players.length); // +1 for current user
+        }
+        
+        function updatePlayerCounts(total, available) {
+            document.getElementById('playerCount').textContent = total;
+            document.getElementById('availableCount').textContent = available;
+        }
+        
+        function refreshPlayers() {
+            if (socket && currentUser) {
+                log('📡 Refreshing player list...');
+                socket.emit('get-online-friends');
+            } else {
+                log('❌ Cannot refresh: not connected');
+            }
+        }
+        
+        async function testAPI() {
+            try {
+                log('🔗 Testing API endpoint...');
+                const response = await fetch('http://localhost:3000/api/online-players');
+                const data = await response.json();
+                log(`📊 API Response: ${data.total} players online`);
+                console.log('API Data:', data);
+            } catch (error) {
+                log(`❌ API Error: ${error.message}`);
+            }
+        }
+        
+        // Auto-refresh every 10 seconds for testing
+        setInterval(() => {
+            if (socket && currentUser) {
+                refreshPlayers();
+            }
+        }, 10000);
+    </script>
+</body>
+</html>
